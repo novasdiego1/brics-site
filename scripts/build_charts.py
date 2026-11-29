@@ -48,13 +48,22 @@ def style_axes(ax):
 
 
 def chart_indexed(df: pd.DataFrame, outpath: str):
-    base = df.iloc[0]
-    idx = df.divide(base).multiply(100)
+    series = {
+        "btc_usd": ("Bitcoin", BLUE),
+        "gold_usd": ("Oro", ORANGE),
+        "dxy": ("Índice dólar (DXY)", AQUA),
+    }
+    available = [c for c in series if c in df.columns]
+    if not available:
+        print("AVISO: no hay columnas BTC/Oro/DXY en el CSV, se omite chart_indexed.")
+        return
 
     fig, ax = plt.subplots(figsize=(10, 5), dpi=150)
-    ax.plot(idx.index, idx["btc_usd"], color=BLUE, linewidth=2, label="Bitcoin", solid_capstyle="round")
-    ax.plot(idx.index, idx["gold_usd"], color=ORANGE, linewidth=2, label="Oro", solid_capstyle="round")
-    ax.plot(idx.index, idx["dxy"], color=AQUA, linewidth=2, label="Índice dólar (DXY)", solid_capstyle="round")
+    for col in available:
+        s = df[col].dropna()
+        idx = s.divide(s.iloc[0]).multiply(100)
+        label, color = series[col]
+        ax.plot(idx.index, idx, color=color, linewidth=2, label=label, solid_capstyle="round")
     ax.axhline(100, color=GRID, linewidth=1, linestyle="--", zorder=0)
 
     style_axes(ax)
@@ -68,6 +77,9 @@ def chart_indexed(df: pd.DataFrame, outpath: str):
 
 
 def chart_correlation(df: pd.DataFrame, outpath: str, window: int = 30):
+    if not {"btc_usd", "gold_usd"} <= set(df.columns):
+        print("AVISO: faltan BTC u Oro en el CSV, se omite chart_correlation.")
+        return
     ret_btc = df["btc_usd"].pct_change()
     ret_gold = df["gold_usd"].pct_change()
     corr = ret_btc.rolling(window).corr(ret_gold)
@@ -108,7 +120,7 @@ def chart_currencies(df: pd.DataFrame, outpath: str):
 
     fig, ax = plt.subplots(figsize=(10, 5), dpi=150)
     for col in available:
-        inverted = 1 / df[col]
+        inverted = 1 / df[col].dropna()
         idx = inverted.divide(inverted.iloc[0]).multiply(100)
         label, color = cols[col]
         ax.plot(idx.index, idx, color=color, linewidth=2, label=label, solid_capstyle="round")
@@ -125,6 +137,23 @@ def chart_currencies(df: pd.DataFrame, outpath: str):
     plt.close(fig)
 
 
+def prepare(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    Limpia el CSV antes de graficar:
+      - quita columnas sin ningún dato (ticker que falló al descargar),
+      - rellena hacia adelante los días sin cierre (feriados / fines de semana),
+      - recorta las filas iniciales donde alguna serie todavía no tiene dato.
+    Lo último importa: BTC cotiza en fin de semana y el resto no, así que si
+    el período arranca en sábado/domingo la primera fila trae vacíos, y
+    indexar contra esa fila dejaría la serie entera vacía.
+    """
+    df = df.sort_index().dropna(axis=1, how="all").ffill()
+    complete = df.dropna()
+    if complete.empty:
+        raise RuntimeError("El CSV no tiene ninguna fila con todas las series completas.")
+    return df.loc[complete.index[0]:]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--csv", type=str, default="../data/market_data.csv")
@@ -133,13 +162,17 @@ def main():
 
     os.makedirs(args.outdir, exist_ok=True)
     df = pd.read_csv(args.csv, index_col="date", parse_dates=True)
+    df = prepare(df)
 
     chart_indexed(df, os.path.join(args.outdir, "chart_indexed.png"))
     chart_correlation(df, os.path.join(args.outdir, "chart_correlation.png"))
     chart_currencies(df, os.path.join(args.outdir, "chart_currencies.png"))
 
-    latest_corr = df["btc_usd"].pct_change().rolling(30).corr(df["gold_usd"].pct_change()).iloc[-1]
-    print(f"Listo. Correlación BTC-Oro (30d) más reciente: {latest_corr:.2f}")
+    if {"btc_usd", "gold_usd"} <= set(df.columns):
+        latest_corr = df["btc_usd"].pct_change().rolling(30).corr(df["gold_usd"].pct_change()).iloc[-1]
+        print(f"Listo. Correlación BTC-Oro (30d) más reciente: {latest_corr:.2f}")
+    else:
+        print("Listo (sin correlación BTC-Oro: faltan columnas).")
 
 
 if __name__ == "__main__":

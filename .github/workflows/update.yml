@@ -9,6 +9,7 @@ permissions:
   contents: read
   pages: write
   id-token: write
+  actions: write   # para el paso "keepalive" (reactivar el propio workflow)
 
 concurrency:
   group: pages
@@ -22,10 +23,10 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - name: Checkout repo
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
 
@@ -42,10 +43,35 @@ jobs:
         run: python3 scripts/fetch_news.py --query "BRICS" --lang es-419 --out site/data/news.json --limit 10
 
       - name: Preparar artifact de Pages
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@v5
         with:
           path: site
 
-      - name: Deploy a GitHub Pages
+      # GitHub a veces falla con "No artifacts named github-pages were found"
+      # (error temporal de su lado). Si el primer intento falla, espera y reintenta.
+      - name: Deploy a GitHub Pages (intento 1)
+        id: deploy1
+        continue-on-error: true
+        uses: actions/deploy-pages@v5
+
+      - name: Esperar antes de reintentar
+        if: steps.deploy1.outcome == 'failure'
+        run: sleep 60
+
+      - name: Deploy a GitHub Pages (intento 2)
+        id: deploy2
+        if: steps.deploy1.outcome == 'failure'
+        uses: actions/deploy-pages@v5
+
+      - name: URL publicada
         id: deployment
-        uses: actions/deploy-pages@v4
+        run: echo "page_url=${{ steps.deploy1.outputs.page_url || steps.deploy2.outputs.page_url }}" >> "$GITHUB_OUTPUT"
+
+      # GitHub desactiva los workflows programados tras 60 días sin commits en
+      # el repo. Re-habilitarlo vía API en cada corrida reinicia ese contador,
+      # sin necesidad de hacer commits automáticos.
+      - name: Keepalive (evitar desactivación por inactividad)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/update.yml/enable"

@@ -167,6 +167,11 @@
 <script>
 (function () {
   const list = document.getElementById('news-list');
+  function esc(s) {
+    return String(s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
   fetch('data/news.json', { cache: 'no-store' })
     .then(function (r) { return r.json(); })
     .then(function (data) {
@@ -179,9 +184,9 @@
         const date = item.published
           ? new Date(item.published).toLocaleDateString('es', { day: 'numeric', month: 'short', year: 'numeric' })
           : '';
-        const meta = [date, item.source].filter(Boolean).join(' · ');
-        const safeTitle = (item.title || '').replace(/</g, '&lt;');
-        return '<li><a href="' + item.link + '" target="_blank" rel="noopener">' + safeTitle + '</a>'
+        const meta = esc([date, item.source].filter(Boolean).join(' · '));
+        const link = /^https?:\/\//i.test(item.link || '') ? esc(item.link) : '#';
+        return '<li><a href="' + link + '" target="_blank" rel="noopener">' + esc(item.title || '') + '</a>'
           + (meta ? '<span class="meta">' + meta + '</span>' : '') + '</li>';
       }).join('');
     })
